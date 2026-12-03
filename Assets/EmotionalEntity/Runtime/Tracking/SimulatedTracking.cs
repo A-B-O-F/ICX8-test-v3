@@ -67,6 +67,7 @@ namespace EmotionalEntity
         public static bool ClearStopPressed() { return K != null && K.cKey.wasPressedThisFrame; }
         public static bool HideEntityPressed() { return K != null && K.vKey.wasPressedThisFrame; }
         public static bool ObserverPressed() { return K != null && K.oKey.wasPressedThisFrame; }
+        public static bool EndGesturePressed() { return K != null && K.bKey.wasPressedThisFrame; }
 #else
         public static Vector2 Move()
         {
@@ -89,6 +90,7 @@ namespace EmotionalEntity
         public static bool ClearStopPressed() { return Input.GetKeyDown(KeyCode.C); }
         public static bool HideEntityPressed() { return Input.GetKeyDown(KeyCode.V); }
         public static bool ObserverPressed() { return Input.GetKeyDown(KeyCode.O); }
+        public static bool EndGesturePressed() { return Input.GetKeyDown(KeyCode.B); }
 #endif
     }
 }

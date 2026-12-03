@@ -28,6 +28,12 @@ namespace EmotionalEntity
         [Range(0.5f, 15f)] public float holdSeconds = 4f;
         [Range(0.2f, 5f)] public float releaseSeconds = 1.2f;
 
+        [Header("Operator gestures (Manual control: T / H keys)")]
+        [Tooltip("How long one operator touch stays on the body, seconds (from first contact to letting go). Approach and return are extra.")]
+        [Range(1f, 60f)] public float manualTouchSeconds = 10f;
+        [Tooltip("How long one operator hug lasts, seconds (closing + holding + opening). Approach and return are extra.")]
+        [Range(2f, 60f)] public float manualHugSeconds = 10f;
+
         /// <summary>Contacts per minute implied by the base interval (the plan's ContactFrequency).</summary>
         public float ContactFrequencyPerMinute { get { return 60f / Mathf.Max(0.001f, interval); } }
     }

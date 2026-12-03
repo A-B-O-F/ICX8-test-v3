@@ -47,6 +47,12 @@ namespace EmotionalEntity
         public bool tactSuitAirLayout;
         public HapticCalibration calibration = new HapticCalibration();
 
+        [Header("Control")]
+        [Tooltip("Manual: the entity waits at home; T = one touch, H = one hug, each lasting the condition's set time " +
+            "(Contact Schedule > Manual Touch / Hug Seconds, default 10 s), then it returns home. B ends it early. " +
+            "Automatic: the condition's trigger and schedule decide when it touches.")]
+        public ControlMode controlMode = ControlMode.Manual;
+
         [Header("Session")]
         public string participant = "P00";
         public TrialCondition[] conditions;
@@ -134,7 +140,7 @@ namespace EmotionalEntity
                 displayName = "Desktop";
             }
 
-            controller = new EntityController(trackingSource, body, manager, presenter.Present, log, min, max, margin);
+            controller = new EntityController(trackingSource, body, manager, presenter.Present, log, min, max, margin) { Control = controlMode };
             controller.SetCondition(conditions[0], Time.timeAsDouble);
 
             panel = gameObject.AddComponent<OperatorPanel>();
@@ -148,7 +154,7 @@ namespace EmotionalEntity
             }
 
             log.Mark(Time.timeAsDouble, "session", "display=" + displayName + " tracking=" + trackingSource.Name +
-                " haptics=" + device.Name + " mode=" + hapticMode);
+                " haptics=" + device.Name + " mode=" + hapticMode + " control=" + controlMode);
             Debug.Log("[Prototype] Display: " + displayName + " | Tracking: " + trackingSource.Name +
                 " | Haptics: " + device.Status + " | Mode: " + hapticMode + " | Log: " + ((CsvEventSink)log).Path);
         }
@@ -200,6 +206,7 @@ namespace EmotionalEntity
             if (c >= 0 && c < conditions.Length) controller.SetCondition(conditions[c], now);
             if (OperatorKeys.TouchPressed()) controller.TriggerGesture(GestureType.Touch, panel.SelectedZone);
             if (OperatorKeys.HugPressed()) controller.TriggerGesture(GestureType.Hug, BodyZone.Chest);
+            if (OperatorKeys.EndGesturePressed()) controller.EndGesture();
             if (OperatorKeys.HideEntityPressed())
             {
                 controller.EntityVisible = !controller.EntityVisible;
@@ -242,13 +249,35 @@ namespace EmotionalEntity
             if (nt != null && !string.IsNullOrEmpty(rightHandNode))
                 sb.Append("Hand \"").Append(rightHandNode).Append("\" ").Append(nt.Found(TrackedPoint.RightHand) ? "found" : "NOT FOUND").AppendLine();
             sb.Append(!enableSafetyArea ? "Safety area OFF" : c.UserInSafeArea ? "Inside safety area" : "NEAR WALL / OUTSIDE AREA: contacts paused").AppendLine();
-            sb.Append("Next contact ").Append(c.Brain.Scheduler.Running ? (c.Brain.Scheduler.NextTime - Time.timeAsDouble).ToString("0.0") + " s" : "waiting for trigger (" + c.Condition.behavior.trigger + ")").AppendLine();
+            sb.Append(GestureLine(c, Time.timeAsDouble)).AppendLine();
+            if (!string.IsNullOrEmpty(c.LastCommand)) sb.Append("Last command: ").Append(c.LastCommand).AppendLine();
             sb.Append("Haptics ").Append(c.Haptics.Mode).Append(": ").Append(c.Haptics.Device.Status).AppendLine();
             if (c.EmergencyStopped) sb.Append("EMERGENCY STOP  (C to clear)").AppendLine();
             if (!c.EntityVisible) sb.Append("Entity hidden (V)").AppendLine();
             sb.Append("Last key: ").Append(OperatorKeys.LastKey).AppendLine();
-            sb.Append("1/2/3 entity  T touch  H hug  V show  Space stop");
+            sb.Append("1/2/3 entity  T touch  H hug  B let go  V show  Space stop");
             return sb.ToString();
+        }
+
+        /// <summary>What the entity is doing now, with the gesture clock. Shared with the operator panel.</summary>
+        public static string GestureLine(EntityController c, double now)
+        {
+            EntityBrain br = c.Brain;
+            ContactSchedule s = c.Condition.schedule;
+            string g = br.ActiveGesture == GestureType.Hug ? "Hug" : "Touch";
+            switch (br.State)
+            {
+                case EntityState.Approach: return g + ": approaching";
+                case EntityState.Contact:
+                case EntityState.Hold:
+                case EntityState.Release:
+                    return g + ": " + br.GestureElapsed(now).ToString("0.0") + " / " + br.GestureSeconds.ToString("0.0") + " s" +
+                        (br.State == EntityState.Release ? " (opening)" : "");
+                case EntityState.Retreat: return "Returning home";
+            }
+            if (c.Control == ControlMode.Manual)
+                return "MANUAL, ready: T touch " + s.manualTouchSeconds.ToString("0.#") + " s, H hug " + s.manualHugSeconds.ToString("0.#") + " s";
+            return "AUTO, next contact " + (br.Scheduler.Running ? (br.Scheduler.NextTime - now).ToString("0.0") + " s" : "waiting for trigger (" + c.Condition.behavior.trigger + ")");
         }
 
         void OnDestroy()

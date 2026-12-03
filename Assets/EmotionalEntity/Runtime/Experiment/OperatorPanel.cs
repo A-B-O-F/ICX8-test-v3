@@ -57,8 +57,8 @@ namespace EmotionalEntity
             GUILayout.BeginArea(new Rect(10, 10, 370, Screen.height - 20), GUI.skin.box);
             GUILayout.Label(displayName + "  |  " + ctl.Tracking.Name);
             GUILayout.Label("Haptics: " + ctl.Haptics.Device.Name + " | " + ctl.Haptics.Mode + " | " + ctl.Haptics.Device.Status);
-            GUILayout.Label(ctl.Condition.conditionId + "  " + ctl.Brain.State + "  contact #" + ctl.Brain.ContactIndex
-                + "  next " + (ctl.Brain.Scheduler.Running ? (ctl.Brain.Scheduler.NextTime - Time.timeAsDouble).ToString("0.0") + " s" : "off"));
+            GUILayout.Label(ctl.Condition.conditionId + "  " + ctl.Brain.State + "  contact #" + ctl.Brain.ContactIndex);
+            GUILayout.Label(PrototypeBootstrap.GestureLine(ctl, Time.timeAsDouble));
             GUILayout.Label("User speed " + ctl.Body.Speed.ToString("0.00") + " m/s  dose " + ctl.Haptics.Dose.ToString("0.00")
                 + (ctl.UserInSafeArea ? "" : "  NEAR WALL: contact paused") + (ctl.Body.HeadValid ? "" : "  TRACKING LOST"));
             if (GUILayout.Button("EMERGENCY STOP (Space)")) ctl.EmergencyStop(Time.timeAsDouble);
@@ -87,15 +87,23 @@ namespace EmotionalEntity
                 if (GUILayout.Button(c.conditionId)) ctl.SetCondition(c, Time.timeAsDouble);
             GUILayout.EndHorizontal();
 
+            GUILayout.Label("Control");
+            ctl.Control = (ControlMode)GUILayout.Toolbar((int)ctl.Control, new[] { "Manual (T / H)", "Automatic (schedule)" });
+            ContactSchedule s = ctl.Condition.schedule;
+            s.manualTouchSeconds = Mathf.Round(S("Touch lasts s", s.manualTouchSeconds, 1f, 60f) * 2f) / 2f;
+            s.manualHugSeconds = Mathf.Round(S("Hug lasts s", s.manualHugSeconds, 2f, 60f) * 2f) / 2f;
+
             GUILayout.Label("Target zone: " + zone);
             GUILayout.BeginHorizontal();
             if (GUILayout.Button("<")) zone = (BodyZone)Mathf.Max(0, (int)zone - 1);
             if (GUILayout.Button(">")) zone = (BodyZone)Mathf.Min((int)BodyZone.RightHand, (int)zone + 1);
             GUILayout.EndHorizontal();
             GUILayout.BeginHorizontal();
-            if (GUILayout.Button("Touch")) ctl.TriggerGesture(GestureType.Touch, zone);
-            if (GUILayout.Button("Hug")) ctl.TriggerGesture(GestureType.Hug, BodyZone.Chest);
+            if (GUILayout.Button("Touch (T)")) ctl.TriggerGesture(GestureType.Touch, zone);
+            if (GUILayout.Button("Hug (H)")) ctl.TriggerGesture(GestureType.Hug, BodyZone.Chest);
+            if (GUILayout.Button("Let go (B)")) ctl.EndGesture();
             GUILayout.EndHorizontal();
+            if (!string.IsNullOrEmpty(ctl.LastCommand)) GUILayout.Label(ctl.LastCommand);
 
             GUILayout.Space(6);
             GUILayout.BeginHorizontal();
@@ -103,7 +111,7 @@ namespace EmotionalEntity
             if (GUILayout.Button("Load profile")) Load();
             GUILayout.EndHorizontal();
             ctl.EntityVisible = GUILayout.Toggle(ctl.EntityVisible, "Entity visible (V)");
-            GUILayout.Label("Keys: 1/2/3 condition, T touch, H hug, V show/hide, Space stop, C clear stop, F1 panel");
+            GUILayout.Label("Keys: 1/2/3 condition, T touch, H hug, B let go early, V show/hide, Space stop, C clear stop, F1 panel");
             GUILayout.Label("Desktop only: WASD walk, Q/E turn, R/F reach hands, O observer view");
         }
 

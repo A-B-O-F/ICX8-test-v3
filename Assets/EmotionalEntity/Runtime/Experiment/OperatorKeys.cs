@@ -11,7 +11,7 @@ namespace EmotionalEntity
     {
         // Windows virtual-key codes
         const int VK_SPACE = 0x20, VK_F1 = 0x70, VK_1 = 0x31, VK_2 = 0x32, VK_3 = 0x33;
-        const int VK_C = 0x43, VK_H = 0x48, VK_O = 0x4F, VK_T = 0x54, VK_V = 0x56;
+        const int VK_B = 0x42, VK_C = 0x43, VK_H = 0x48, VK_O = 0x4F, VK_T = 0x54, VK_V = 0x56;
 
         /// <summary>Turned on by PrototypeBootstrap in MiddleVR mode. Note: it also reacts while you type in other programs.</summary>
         public static bool GlobalKeysEnabled;
@@ -24,6 +24,7 @@ namespace EmotionalEntity
         public static bool TouchPressed() { return Hit(InputShim.TouchPressed(), VK_T, "T (touch)"); }
         public static bool HugPressed() { return Hit(InputShim.HugPressed(), VK_H, "H (hug)"); }
         public static bool HideEntityPressed() { return Hit(InputShim.HideEntityPressed(), VK_V, "V (show/hide)"); }
+        public static bool EndGesturePressed() { return Hit(InputShim.EndGesturePressed(), VK_B, "B (let go, return)"); }
         public static bool ObserverPressed() { return Hit(InputShim.ObserverPressed(), VK_O, "O (view)"); }
 
         public static int ConditionKeyPressed()
@@ -45,7 +46,7 @@ namespace EmotionalEntity
 
         // ---- Windows keyboard state, rising edge per frame ----
         static readonly bool[] now = new bool[256], before = new bool[256];
-        static readonly int[] watched = { VK_SPACE, VK_F1, VK_1, VK_2, VK_3, VK_C, VK_H, VK_O, VK_T, VK_V };
+        static readonly int[] watched = { VK_SPACE, VK_F1, VK_1, VK_2, VK_3, VK_B, VK_C, VK_H, VK_O, VK_T, VK_V };
         static int polledFrame = -1;
 
 #if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN

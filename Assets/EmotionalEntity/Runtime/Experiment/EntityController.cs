@@ -29,6 +29,10 @@ namespace EmotionalEntity
         public event Action<TouchEvent> OnTouch;
         /// <summary>Hide the entity without stopping anything else, e.g. between trials.</summary>
         public bool EntityVisible = true;
+        /// <summary>Manual: the entity only moves on T / H (TriggerGesture). Automatic: the condition's trigger and schedule.</summary>
+        public ControlMode Control = ControlMode.Manual;
+        /// <summary>Result of the last TriggerGesture or EndGesture, for the operator display.</summary>
+        public string LastCommand { get; private set; }
 
         public EntityController(ITrackingSource trackingSource, BodyZoneManager bodyZones, HapticManager hapticManager,
             Action<CloudFrame> presentFrame, IEventSink sink, Vector3 arenaMinimum, Vector3 arenaMaximum, float margin)
@@ -53,7 +57,7 @@ namespace EmotionalEntity
         void StartBrain(TrialCondition condition, double time)
         {
             Condition = condition;
-            Brain = new EntityBrain(Condition, body);
+            Brain = new EntityBrain(Condition, body) { ManualOnly = Control == ControlMode.Manual };
             Brain.OnTouch += HandleTouch;
             Brain.OnState += (a, b) => log.Mark(time0, "state", a + ">" + b);
             Brain.OnInteraction += s => log.Mark(time0, "interaction", s);
@@ -61,9 +65,28 @@ namespace EmotionalEntity
         }
         double time0;
 
-        public void TriggerGesture(GestureType gesture, BodyZone zone)
+        /// <summary>One operator gesture: approach, stay on the body for the condition's manualTouchSeconds /
+        /// manualHugSeconds, then return home. Returns false (and says why in LastCommand) if it cannot start now.</summary>
+        public bool TriggerGesture(GestureType gesture, BodyZone zone)
         {
-            if (Brain != null && !EmergencyStopped) Brain.RequestGesture(gesture, zone);
+            double now = time0;
+            if (Brain == null) { LastCommand = gesture + " ignored: no condition"; return false; }
+            if (EmergencyStopped) { LastCommand = gesture + " ignored: emergency stop is on (C to clear)"; log.Mark(now, "operator_gesture_rejected", "emergency_stop"); return false; }
+            string reason;
+            bool ok = Brain.RequestGesture(gesture, zone, now, out reason);
+            LastCommand = ok ? gesture + " started (" + Brain.GestureSeconds.ToString("0.#") + " s)" : gesture + " ignored, " + reason;
+            if (!ok) log.Mark(now, "operator_gesture_rejected", gesture + ": " + reason);
+            return ok;
+        }
+
+        /// <summary>Operator "let go now": ends the current touch or hug early and sends the entity home.</summary>
+        public bool EndGesture()
+        {
+            if (Brain == null) return false;
+            bool ok = Brain.EndGesture(time0);
+            LastCommand = ok ? "Ended early, returning home" : "Nothing to end (" + Brain.State + ")";
+            if (ok) log.Mark(time0, "operator_end_gesture", "");
+            return ok;
         }
 
         /// <summary>Stops all output at once and sends the entity away. Must be cleared by an operator.</summary>
@@ -100,6 +123,7 @@ namespace EmotionalEntity
                 trackingWasValid = body.HeadValid;
             }
 
+            Brain.ManualOnly = Control == ControlMode.Manual;
             var input = new BrainInput
             {
                 TrackingValid = body.HeadValid,

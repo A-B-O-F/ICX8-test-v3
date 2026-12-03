@@ -18,6 +18,9 @@ namespace EmotionalEntity
     public enum HapticMode { RealtimeMotors, PresetEvent }
     /// <summary>Proximity: while the cloud is near the chest. DuringContact: while the entity touches or hugs.</summary>
     public enum PresetTrigger { Proximity, DuringContact }
+    /// <summary>Manual: the entity waits at home and only moves when the operator presses T (touch) or H (hug);
+    /// each gesture lasts a set time, then it returns home. Automatic: the condition's trigger and schedule decide.</summary>
+    public enum ControlMode { Manual, Automatic }
 
     /// <summary>The single public contract between behaviour, visuals, haptics and logging.</summary>
     [Serializable]

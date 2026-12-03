@@ -20,11 +20,12 @@ namespace EmotionalEntity
         readonly IBodyModel body;
         readonly ContactScheduler scheduler;
 
-        double stateStart, plannedTime;
+        double stateStart, plannedTime, contactStart;
         GestureType activeGesture;
-        bool manualPending, wasHandInside, engaged;
-        GestureType manualGesture;
-        BodyZone manualZone;
+        bool wasHandInside, engaged, operatorGesture;
+        BrainInput lastInput;
+        // Timing of the gesture in progress (operator gestures use their own length).
+        float touchSeconds, envelopSeconds, holdSeconds, releaseSeconds;
 
         public EntityState State { get; private set; }
         public Vector3 Position { get; private set; }
@@ -38,6 +39,19 @@ namespace EmotionalEntity
         public GestureType ActiveGesture { get { return activeGesture; } }
         public ContactScheduler Scheduler { get { return scheduler; } }
 
+        /// <summary>Manual control: no scheduled or triggered contacts; the entity waits at home for RequestGesture.</summary>
+        public bool ManualOnly { get; set; }
+        /// <summary>True while the current or last gesture was started by the operator.</summary>
+        public bool OperatorGesture { get { return operatorGesture; } }
+        /// <summary>Planned length of the gesture on the body, seconds (touch: contact; hug: close + hold + open).</summary>
+        public float GestureSeconds { get { return activeGesture == GestureType.Hug ? envelopSeconds + holdSeconds + releaseSeconds : touchSeconds; } }
+        /// <summary>Seconds since first contact, while touching or hugging; 0 otherwise.</summary>
+        public float GestureElapsed(double time)
+        {
+            bool on = State == EntityState.Contact || State == EntityState.Hold || State == EntityState.Release;
+            return on ? (float)(time - contactStart) : 0f;
+        }
+
         public event Action<TouchEvent> OnTouch;
         public event Action<EntityState, EntityState> OnState;
         public event Action<string> OnInteraction;
@@ -50,14 +64,70 @@ namespace EmotionalEntity
             State = EntityState.Idle;
         }
 
-        public void RequestGesture(GestureType gesture, BodyZone zone)
+        /// <summary>Operator gesture: approach, stay on the body for the set time, then return home.
+        /// Only accepted while the entity is idle; otherwise <paramref name="reason"/> says why not.</summary>
+        public bool RequestGesture(GestureType gesture, BodyZone zone, double time, out string reason)
         {
-            manualPending = true; manualGesture = gesture; manualZone = zone;
+            if (State != EntityState.Idle)
+            {
+                reason = State == EntityState.Retreat ? "busy: returning home" : "busy: " + State;
+                return false;
+            }
+            if (!lastInput.TrackingValid) { reason = "blocked: head tracking lost"; return false; }
+            if (!lastInput.ContactAllowed) { reason = "blocked: user near wall / outside safety area, or emergency stop"; return false; }
+
+            operatorGesture = true;
+            if (gesture == GestureType.Hug) { activeGesture = GestureType.Hug; TargetZone = BodyZone.Chest; }
+            else { activeGesture = GestureType.Touch; TargetZone = zone; }
+            SetOperatorTiming();
+            plannedTime = time;
+            ContactIndex++;
+            Note("operator_gesture:" + activeGesture + " " + GestureSeconds.ToString("0.0") + "s zone=" + TargetZone);
+            Enter(EntityState.Approach, time);
+            reason = "ok";
+            return true;
+        }
+
+        /// <summary>Operator "let go now": ends the gesture early and sends the entity home.</summary>
+        public bool EndGesture(double time)
+        {
+            switch (State)
+            {
+                case EntityState.Approach:
+                    Emit(ContactPhase.Missed, time, "operator_cancelled");
+                    Enter(EntityState.Retreat, time);
+                    return true;
+                case EntityState.Contact:
+                    if (activeGesture == GestureType.Hug) { Emit(ContactPhase.End, time, "operator_ended"); Enter(EntityState.Release, time); }
+                    else { Envelope = 0f; Emit(ContactPhase.End, time, "operator_ended"); Enter(EntityState.Retreat, time); }
+                    return true;
+                case EntityState.Hold:
+                    Emit(ContactPhase.End, time, "operator_ended");
+                    Enter(EntityState.Release, time);
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        void SetOperatorTiming()
+        {
+            float total = activeGesture == GestureType.Hug ? Mathf.Max(0.5f, s.manualHugSeconds) : Mathf.Max(0.5f, s.manualTouchSeconds);
+            touchSeconds = total;
+            // Hug: closing and opening keep their usual speed but never take more than 30 % of the time each.
+            envelopSeconds = Mathf.Min(s.envelopSeconds, total * 0.3f);
+            releaseSeconds = Mathf.Min(s.releaseSeconds, total * 0.3f);
+            holdSeconds = Mathf.Max(0f, total - envelopSeconds - releaseSeconds);
+        }
+
+        void SetScheduledTiming()
+        {
+            touchSeconds = s.contactDuration;
+            envelopSeconds = s.envelopSeconds; holdSeconds = s.holdSeconds; releaseSeconds = s.releaseSeconds;
         }
 
         public void Abort(double time)
         {
-            manualPending = false;
             scheduler.Stop();
             if (State == EntityState.Contact || State == EntityState.Hold)
                 Emit(ContactPhase.Broken, time, "aborted");
@@ -68,6 +138,7 @@ namespace EmotionalEntity
         public void Tick(double time, float dt, BrainInput input)
         {
             if (dt <= 0f) return;
+            lastInput = input;
             UpdateEngagement(time, input);
             UpdateHand(time, dt);
 
@@ -105,7 +176,7 @@ namespace EmotionalEntity
                     want = true;
                     break;
             }
-            want &= input.TrackingValid && input.ContactAllowed;
+            want &= input.TrackingValid && input.ContactAllowed && !ManualOnly;
             if (want == engaged) return;
             engaged = want;
             if (engaged) { scheduler.Start(time); Note("engaged"); }
@@ -140,20 +211,15 @@ namespace EmotionalEntity
         {
             Vector3 hover = new Vector3(0f, Mathf.Sin((float)time * 0.5f) * 0.03f, 0f) * dt;
             Position += hover;
-            if (b.retreatToHome) Position = MovementModel.Step(Position, cond.home, b.retreatSpeed * 0.3f, Trajectory.Direct, time, dt);
+            if (b.retreatToHome || ManualOnly) Position = MovementModel.Step(Position, cond.home, b.retreatSpeed * 0.3f, Trajectory.Direct, time, dt);
+            if (ManualOnly) return;
 
-            if (manualPending && input.ContactAllowed)
-            {
-                manualPending = false;
-                activeGesture = manualGesture; TargetZone = manualZone; plannedTime = time;
-                ContactIndex++;
-                Enter(EntityState.Approach, time);
-                return;
-            }
             bool single = b.gesture != GestureType.RepeatedTouch && b.gesture != GestureType.Hug && scheduler.Issued >= 1;
             if (!single && scheduler.Due(time) && input.ContactAllowed)
             {
                 plannedTime = scheduler.Consume(time);
+                operatorGesture = false;
+                SetScheduledTiming();
                 activeGesture = b.gesture;
                 BodyZone[] zones = st.touchZones;
                 TargetZone = activeGesture == GestureType.Hug || zones == null || zones.Length == 0
@@ -173,6 +239,7 @@ namespace EmotionalEntity
             if (Dist() <= reach)
             {
                 Emit(ContactPhase.Start, time, null);
+                contactStart = time;
                 Enter(EntityState.Contact, time);
                 return;
             }
@@ -191,7 +258,7 @@ namespace EmotionalEntity
             {
                 if (BreakHug(time)) return;
                 Position = MovementModel.Step(Position, body.TorsoPose.position, 1.5f, Trajectory.Direct, time, dt);
-                float k = Mathf.Clamp01(elapsed / s.envelopSeconds);
+                float k = envelopSeconds > 0f ? Mathf.Clamp01(elapsed / envelopSeconds) : 1f;
                 HugWeight = k * k * (3f - 2f * k);
                 Envelope = HugWeight;
                 if (k >= 1f) { Emit(ContactPhase.Hold, time, null); Enter(EntityState.Hold, time); }
@@ -206,9 +273,15 @@ namespace EmotionalEntity
                 Enter(EntityState.Retreat, time);
                 return;
             }
-            float d = Mathf.Max(0.01f, s.contactDuration);
+            float d = Mathf.Max(0.01f, touchSeconds);
             float u = elapsed / d;
-            Envelope = Mathf.Min(st.attack > 0f ? u / st.attack : 1f, st.release > 0f ? (1f - u) / st.release : 1f);
+            if (operatorGesture)
+            {
+                // Long operator touches: fade in and out over the same fraction, but at most 1 s each, so the touch is felt for the whole time.
+                float a = Mathf.Min(st.attack * d, 1f), r = Mathf.Min(st.release * d, 1f);
+                Envelope = Mathf.Min(a > 0f ? elapsed / a : 1f, r > 0f ? (d - elapsed) / r : 1f);
+            }
+            else Envelope = Mathf.Min(st.attack > 0f ? u / st.attack : 1f, st.release > 0f ? (1f - u) / st.release : 1f);
             Envelope = Mathf.Clamp01(Envelope);
             if (u >= 1f) { Envelope = 0f; Emit(ContactPhase.End, time, null); Enter(EntityState.Retreat, time); }
         }
@@ -220,13 +293,13 @@ namespace EmotionalEntity
             Position = body.TorsoPose.position;
             float w = Mathf.Sin(2f * Mathf.PI * st.holdSwellRate * elapsed);
             Envelope = Mathf.Clamp01(1f + st.holdSwellDepth * (w - 1f) * 0.5f);
-            if (elapsed >= s.holdSeconds) Enter(EntityState.Release, time);
+            if (elapsed >= holdSeconds) Enter(EntityState.Release, time);
         }
 
         void TickRelease(double time, float dt, float elapsed)
         {
             Position = MovementModel.Step(Position, body.TorsoPose.position, 1.5f, Trajectory.Direct, time, dt);
-            float k = Mathf.Clamp01(elapsed / s.releaseSeconds);
+            float k = releaseSeconds > 0f ? Mathf.Clamp01(elapsed / releaseSeconds) : 1f;
             HugWeight = Mathf.Min(HugWeight, 1f - k * k * (3f - 2f * k));
             Envelope = HugWeight;
             if (k >= 1f)
@@ -241,9 +314,11 @@ namespace EmotionalEntity
         {
             Envelope = 0f;
             HugWeight = Mathf.MoveTowards(HugWeight, 0f, dt * 2f);
-            Vector3 target = b.retreatToHome ? cond.home : RetreatPoint();
-            Position = MovementModel.Step(Position, target, b.retreatSpeed, Trajectory.Direct, time, dt);
-            if ((target - Position).magnitude < 0.05f || elapsed > 8f) Enter(EntityState.Idle, time);
+            // Operator gestures always go back to where they started (home), however long that takes.
+            bool home = b.retreatToHome || operatorGesture || ManualOnly;
+            Vector3 target = home ? cond.home : RetreatPoint();
+            Position = MovementModel.Step(Position, target, Mathf.Max(0.05f, b.retreatSpeed), Trajectory.Direct, time, dt);
+            if ((target - Position).magnitude < 0.05f || elapsed > (home ? 60f : 8f)) Enter(EntityState.Idle, time);
         }
 
         bool BreakHug(double time)
