@@ -15,6 +15,8 @@ namespace EmotionalEntity
         string Status { get; }
         /// <summary>Version 1. intensities are device output levels 0-1, one per motor.</summary>
         void Send(float[] intensities, int durationMs);
+        /// <summary>Version 1, TactSleeve. position 1 = left forearm, 2 = right forearm; levels 0-1, 3 motors.</summary>
+        void SendSleeve(int position, float[] levels, int durationMs);
         /// <summary>Version 2. Returns false if the event could not be started.</summary>
         bool PlayEvent(string eventId, float intensity, bool loop, int loopIntervalMs);
         void StopEvent(string eventId);
@@ -32,6 +34,13 @@ namespace EmotionalEntity
         public int EventStarts { get; private set; }
         public string PlayingEvent { get; private set; }
         public void Send(float[] intensities, int durationMs) { Sends++; }
+        public int SleeveSends { get; private set; }
+        public readonly float[][] LastSleeve = { new float[3], new float[3], new float[3] };
+        public void SendSleeve(int position, float[] levels, int durationMs)
+        {
+            SleeveSends++;
+            if (position == 1 || position == 2) Array.Copy(levels, LastSleeve[position], 3);
+        }
         public bool PlayEvent(string eventId, float intensity, bool loop, int loopIntervalMs) { EventStarts++; PlayingEvent = eventId; return true; }
         public void StopEvent(string eventId) { if (PlayingEvent == eventId) PlayingEvent = null; }
         public void StopAll() { PlayingEvent = null; }
@@ -48,15 +57,18 @@ namespace EmotionalEntity
     public class BhapticsHapticDevice : IHapticDevice
     {
         const int VestPosition = 0;
+        public const int SleeveLeft = 1, SleeveRight = 2; // bHaptics PositionType.ForearmL / ForearmR
+        public const int SleeveMotors = 3;
         const int MinDurationMs = 100; // SDK guidance: 100 ms or more
         readonly MethodInfo playMotors, stopAll, playLoop, playParam, stopById, available;
         int[] buffer;
+        readonly int[] sleeveBuffer = new int[SleeveMotors];
         int failures;
         string lastError = "";
         float nextCheck;
         bool playerOk = true;
 
-        public string Name { get { return "bHaptics vest"; } }
+        public string Name { get { return "bHaptics"; } }
         public bool Available { get { return playMotors != null && playerOk && failures == 0; } }
 
         public string Status
@@ -64,9 +76,9 @@ namespace EmotionalEntity
             get
             {
                 if (playMotors == null) return "bHaptics SDK2 not imported";
-                if (!playerOk) return "bHaptics Player not reachable. Start it and pair the vest.";
+                if (!playerOk) return "bHaptics Player not reachable. Start it and pair the vest and sleeves.";
                 if (failures > 0) return "Call failed x" + failures + ": " + lastError;
-                return "SDK ready. Motors > Walk all motors confirms the vest.";
+                return "SDK ready. Motors > Walk all motors confirms vest and sleeves.";
             }
         }
 
@@ -126,6 +138,14 @@ namespace EmotionalEntity
             for (int i = 0; i < v.Length; i++) buffer[i] = Mathf.RoundToInt(Mathf.Clamp01(v[i]) * 100f);
             CheckPlayer();
             try { playMotors.Invoke(null, new object[] { VestPosition, buffer, Mathf.Max(MinDurationMs, durationMs) }); }
+            catch (Exception e) { Fail(e); }
+        }
+
+        public void SendSleeve(int position, float[] levels, int durationMs)
+        {
+            if (playMotors == null) return;
+            for (int i = 0; i < SleeveMotors; i++) sleeveBuffer[i] = Mathf.RoundToInt(Mathf.Clamp01(i < levels.Length ? levels[i] : 0f) * 100f);
+            try { playMotors.Invoke(null, new object[] { position, sleeveBuffer, Mathf.Max(MinDurationMs, durationMs) }); }
             catch (Exception e) { Fail(e); }
         }
 

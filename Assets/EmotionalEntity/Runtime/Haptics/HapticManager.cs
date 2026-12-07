@@ -22,6 +22,12 @@ namespace EmotionalEntity
         [Range(0f, 1f)] public float MasterGain = 1f;
         public float UpdateHz = 25f;
         public float[] LastOutput { get { return output; } }
+        /// <summary>TactSleeves are paired in bHaptics Player. Off = never send to the sleeves.</summary>
+        public bool SleevesEnabled = true;
+        readonly float[] sleeveL = new float[3], sleeveR = new float[3];
+        bool sleeveWasOn;
+        public float[] LastSleeveLeft { get { return sleeveL; } }
+        public float[] LastSleeveRight { get { return sleeveR; } }
         public IHapticDevice Device { get { return device; } }
         /// <summary>Realtime: peak output x seconds. Preset: pattern intensity x seconds playing (the pattern's
         /// own shape is unknown here). Lets conditions be compared on total stimulus.</summary>
@@ -63,6 +69,8 @@ namespace EmotionalEntity
                 output[i] = Layout.IsActive(i) ? Calibration.Map(field[i]) * MasterGain : 0f;
                 if (output[i] > Peak) Peak = output[i];
             }
+            ComputeSleeves(active, brain, st, relative);
+            Peak = Mathf.Max(Peak, Mathf.Max(sleeveL[0], sleeveR[0]));
             Dose += Peak * dt;
 
             if (!active)
@@ -75,7 +83,32 @@ namespace EmotionalEntity
             if (time < nextSend) return;
             float period = 1f / Mathf.Max(1f, UpdateHz);
             nextSend = time + period;
-            device.Send(output, Mathf.CeilToInt(period * 2000f)); // overlap frames so the output never gaps
+            int ms = Mathf.CeilToInt(period * 2000f); // overlap frames so the output never gaps
+            device.Send(output, ms);
+            bool sleeveOn = sleeveL[0] > 0f || sleeveR[0] > 0f;
+            if (SleevesEnabled && (sleeveOn || sleeveWasOn))
+            {
+                device.SendSleeve(BhapticsHapticDevice.SleeveLeft, sleeveL, ms);
+                device.SendSleeve(BhapticsHapticDevice.SleeveRight, sleeveR, ms);
+            }
+            sleeveWasOn = sleeveOn;
+        }
+
+        /// <summary>Hug: both sleeves. Touch aimed at Left Hand / Right Hand: that arm's sleeve. All 3 motors of a sleeve share one level.</summary>
+        void ComputeSleeves(bool active, EntityBrain brain, StimulusProfile st, float relative)
+        {
+            float l = 0f, r = 0f;
+            if (active && SleevesEnabled && st.sleeveLevel > 0f)
+            {
+                float v = Calibration.Map(Mathf.Min(1f, relative * st.sleeveLevel)) * MasterGain;
+                if (brain.ActiveGesture == GestureType.Hug) { if (st.sleevesOnHug) l = r = v; }
+                else if (st.sleevesOnHandTouch)
+                {
+                    if (brain.TargetZone == BodyZone.LeftHand) l = v;
+                    else if (brain.TargetZone == BodyZone.RightHand) r = v;
+                }
+            }
+            for (int i = 0; i < 3; i++) { sleeveL[i] = l; sleeveR[i] = r; }
         }
 
         void ComputeField(EntityBrain brain, StimulusProfile st, float relative)
@@ -117,7 +150,12 @@ namespace EmotionalEntity
             if (st.presetTrigger == PresetTrigger.DuringContact)
                 want = brain.State == EntityState.Contact || brain.State == EntityState.Hold;
             else
-                want = playingEvent != null ? d <= Mathf.Max(st.presetStopDistance, st.presetStartDistance) : d < st.presetStartDistance;
+            {
+                // Distance trigger, and always while touching or hugging: with a large contact distance the cloud
+                // may stay further away than the start distance, but the pattern must still play during contact.
+                bool inContact = brain.State == EntityState.Contact || brain.State == EntityState.Hold;
+                want = inContact || (playingEvent != null ? d <= Mathf.Max(st.presetStopDistance, st.presetStartDistance) : d < st.presetStartDistance);
+            }
             want &= allowed;
 
             if (want && playingEvent == null && !string.IsNullOrEmpty(st.presetEventId))
@@ -152,9 +190,10 @@ namespace EmotionalEntity
         {
             if (playingEvent != null) StopPreset("condition_changed");
             device.StopAll();
-            wasActive = false;
+            wasActive = false; sleeveWasOn = false;
             Peak = 0f;
             Array.Clear(output, 0, output.Length);
+            Array.Clear(sleeveL, 0, 3); Array.Clear(sleeveR, 0, 3);
         }
 
         /// <summary>Drives one motor directly, for the motor walk and calibration. Bypasses the entity.</summary>
@@ -163,6 +202,14 @@ namespace EmotionalEntity
             Array.Clear(output, 0, output.Length);
             output[Mathf.Clamp(index, 0, output.Length - 1)] = Mathf.Min(level, Calibration.hardLimit);
             device.Send(output, ms);
+        }
+
+        /// <summary>Drives one sleeve directly. position 1 = left, 2 = right; motor -1 = all three.</summary>
+        public void TestSleeve(int position, int motor, float level, int ms)
+        {
+            var v = new float[3];
+            for (int i = 0; i < 3; i++) v[i] = motor < 0 || motor == i ? Mathf.Min(level, Calibration.hardLimit) : 0f;
+            device.SendSleeve(position, v, ms);
         }
 
         /// <summary>Plays a Portal event once from the panel, to check the Event ID.</summary>
@@ -176,6 +223,8 @@ namespace EmotionalEntity
             playingEvent = null;
             Array.Clear(field, 0, field.Length);
             Array.Clear(output, 0, output.Length);
+            Array.Clear(sleeveL, 0, 3); Array.Clear(sleeveR, 0, 3);
+            sleeveWasOn = false;
             device.StopAll();
         }
 

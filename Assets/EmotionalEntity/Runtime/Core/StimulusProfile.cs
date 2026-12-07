@@ -18,6 +18,14 @@ namespace EmotionalEntity
         [Range(0f, 2f)] public float holdSwellRate = 0.25f;
         [Range(0f, 0.8f)] public float holdSwellDepth = 0.2f;
 
+        [Header("TactSleeve, version 1 real-time (Prototype > Tact Sleeves must be on)")]
+        [Tooltip("Sleeve strength relative to the vest contact. 0 = sleeves stay off for this condition.")]
+        [Range(0f, 1f)] public float sleeveLevel = 1f;
+        [Tooltip("During a hug both sleeves vibrate with the vest, as if the arms are wrapped too.")]
+        public bool sleevesOnHug = true;
+        [Tooltip("A touch whose target zone is Left Hand / Right Hand drives that arm's sleeve.")]
+        public bool sleevesOnHandTouch = true;
+
         [Header("Version 2: preset bHaptics event (used when Prototype > Haptic Mode = Preset Event)")]
         [Tooltip("Event ID exactly as in the bHaptics Developer Portal. Empty = this condition plays nothing.")]
         public string presetEventId = "";

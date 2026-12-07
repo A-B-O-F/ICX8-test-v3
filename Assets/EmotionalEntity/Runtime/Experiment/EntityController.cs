@@ -33,6 +33,27 @@ namespace EmotionalEntity
         public ControlMode Control = ControlMode.Manual;
         /// <summary>Result of the last TriggerGesture or EndGesture, for the operator display.</summary>
         public string LastCommand { get; private set; }
+        // Contact distances changed during the session (- / = keys, panel), kept per entity across switching.
+        readonly System.Collections.Generic.Dictionary<string, Vector2> gaps = new System.Collections.Generic.Dictionary<string, Vector2>();
+
+        /// <summary>Changes the current entity's touch and hug distance by delta metres (clamped to 0).</summary>
+        public void AdjustContactGap(float delta)
+        {
+            if (Condition == null) return;
+            BehaviorProfile b = Condition.behavior;
+            b.touchGap = Mathf.Clamp(Mathf.Round((b.touchGap + delta) * 100f) / 100f, 0f, 1.5f);
+            b.hugGap = Mathf.Clamp(Mathf.Round((b.hugGap + delta) * 100f) / 100f, 0f, 0.8f);
+            RememberGaps();
+            LastCommand = "Contact distance: touch " + b.touchGap.ToString("0.00") + " m, hug +" + b.hugGap.ToString("0.00") + " m";
+            log.Mark(time0, "contact_gap", Condition.conditionId + " touch=" + b.touchGap.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) +
+                " hug=" + b.hugGap.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture));
+        }
+
+        /// <summary>Keeps panel/key changes for this entity when switching to another and back.</summary>
+        public void RememberGaps()
+        {
+            if (Condition != null) gaps[Condition.conditionId] = new Vector2(Condition.behavior.touchGap, Condition.behavior.hugGap);
+        }
 
         public EntityController(ITrackingSource trackingSource, BodyZoneManager bodyZones, HapticManager hapticManager,
             Action<CloudFrame> presentFrame, IEventSink sink, Vector3 arenaMinimum, Vector3 arenaMaximum, float margin)
@@ -46,9 +67,13 @@ namespace EmotionalEntity
         public void SetCondition(TrialCondition condition, double time)
         {
             if (Brain != null) Brain.Abort(time);
+            RememberGaps();
             time0 = time;
             haptics.ResetOutput();
-            StartBrain(condition.RuntimeCopy(), time);
+            TrialCondition copy = condition.RuntimeCopy();
+            Vector2 g;
+            if (gaps.TryGetValue(copy.conditionId, out g)) { copy.behavior.touchGap = g.x; copy.behavior.hugGap = g.y; }
+            StartBrain(copy, time);
         }
 
         /// <summary>Starts a condition object directly, without the private copy.</summary>
@@ -134,10 +159,12 @@ namespace EmotionalEntity
 
             flash = Mathf.MoveTowards(flash, Brain.State == EntityState.Contact || Brain.State == EntityState.Hold ? Brain.Envelope : 0f, dt * 6f);
             Pose t = body.TorsoPose;
+            VisualParams vp = VisualParams.From(Condition.visual);
+            vp.HugRadius += Condition.behavior.hugGap;
             present(new CloudFrame
             {
                 Visible = EntityVisible ? 1 : 0,
-                Visual = VisualParams.From(Condition.visual),
+                Visual = vp,
                 State = new EntityVisualState
             {
                 Time = time,

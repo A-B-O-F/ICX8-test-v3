@@ -68,6 +68,14 @@ namespace EmotionalEntity
         public static bool HideEntityPressed() { return K != null && K.vKey.wasPressedThisFrame; }
         public static bool ObserverPressed() { return K != null && K.oKey.wasPressedThisFrame; }
         public static bool EndGesturePressed() { return K != null && K.bKey.wasPressedThisFrame; }
+        public static bool CycleZonePressed() { return K != null && K.zKey.wasPressedThisFrame; }
+        public static int GapKeyPressed()
+        {
+            if (K == null) return 0;
+            if (K.minusKey.wasPressedThisFrame || K.numpadMinusKey.wasPressedThisFrame) return -1;
+            if (K.equalsKey.wasPressedThisFrame || K.numpadPlusKey.wasPressedThisFrame) return 1;
+            return 0;
+        }
 #else
         public static Vector2 Move()
         {
@@ -91,6 +99,13 @@ namespace EmotionalEntity
         public static bool HideEntityPressed() { return Input.GetKeyDown(KeyCode.V); }
         public static bool ObserverPressed() { return Input.GetKeyDown(KeyCode.O); }
         public static bool EndGesturePressed() { return Input.GetKeyDown(KeyCode.B); }
+        public static bool CycleZonePressed() { return Input.GetKeyDown(KeyCode.Z); }
+        public static int GapKeyPressed()
+        {
+            if (Input.GetKeyDown(KeyCode.Minus) || Input.GetKeyDown(KeyCode.KeypadMinus)) return -1;
+            if (Input.GetKeyDown(KeyCode.Equals) || Input.GetKeyDown(KeyCode.KeypadPlus)) return 1;
+            return 0;
+        }
 #endif
     }
 }

@@ -13,8 +13,17 @@ namespace EmotionalEntity
         bool visible = true;
         int tab;
         Vector2 scroll;
-        BodyZone zone = BodyZone.LeftShoulder;
+        BodyZone zone = BodyZone.Chest;
         public BodyZone SelectedZone { get { return zone; } }
+        static readonly BodyZone[] ZoneCycle = { BodyZone.Chest, BodyZone.LeftShoulder, BodyZone.RightShoulder, BodyZone.Back,
+            BodyZone.LeftSide, BodyZone.RightSide, BodyZone.LeftHand, BodyZone.RightHand };
+        /// <summary>Next touch target (Z key). Left/Right Hand also drive that arm's TactSleeve.</summary>
+        public BodyZone CycleZone()
+        {
+            int i = System.Array.IndexOf(ZoneCycle, zone);
+            zone = ZoneCycle[(i + 1) % ZoneCycle.Length];
+            return zone;
+        }
         public bool Visible { get { return visible; } set { visible = value; } }
         int motor;
         float testLevel = 0.5f;
@@ -37,10 +46,21 @@ namespace EmotionalEntity
             walkTimer -= Time.deltaTime;
             if (walkTimer > 0f) return;
             walkTimer = 0.6f;
-            ctl.Haptics.TestActuator(motor, testLevel, 400);
-            message = "Motor " + motor + " (" + (motor < 16 ? "front" : "back") + ")";
+            int vest = ctl.Haptics.Layout.Count;
+            int total = vest + (ctl.Haptics.SleevesEnabled ? 6 : 0);
+            if (motor < vest)
+            {
+                ctl.Haptics.TestActuator(motor, testLevel, 400);
+                message = "Vest motor " + motor + " (" + (motor < 16 ? "front" : "back") + ")";
+            }
+            else
+            {
+                int k = motor - vest, pos = k < 3 ? 1 : 2;
+                ctl.Haptics.TestSleeve(pos, k % 3, testLevel, 400);
+                message = (pos == 1 ? "LEFT" : "RIGHT") + " sleeve motor " + (k % 3);
+            }
             motor++;
-            if (motor >= ctl.Haptics.Layout.Count) { motor = 0; walking = false; message = "Walk finished"; }
+            if (motor >= total) { motor = 0; walking = false; message = "Walk finished"; }
         }
 
         void OnGUI()
@@ -111,7 +131,7 @@ namespace EmotionalEntity
             if (GUILayout.Button("Load profile")) Load();
             GUILayout.EndHorizontal();
             ctl.EntityVisible = GUILayout.Toggle(ctl.EntityVisible, "Entity visible (V)");
-            GUILayout.Label("Keys: 1/2/3 condition, T touch, H hug, B let go early, V show/hide, Space stop, C clear stop, F1 panel");
+            GUILayout.Label("Keys: 1/2/3 condition, Z touch target, - / = contact distance, T touch, H hug, B let go early, V show/hide, Space stop, C clear stop, F1 panel");
             GUILayout.Label("Desktop only: WASD walk, Q/E turn, R/F reach hands, O observer view");
         }
 
@@ -153,7 +173,9 @@ namespace EmotionalEntity
             b.approachSpeed = S("Approach speed", b.approachSpeed, 0.05f, 3f);
             b.retreatSpeed = S("Retreat speed", b.retreatSpeed, 0.05f, 4f);
             b.retreatDistance = S("Retreat distance", b.retreatDistance, 0.2f, 5f);
-            b.contactDistance = S("Contact distance", b.contactDistance, 0.05f, 0.6f);
+            b.touchGap = S("Touch distance from body m (- / =)", b.touchGap, 0f, 1.5f);
+            b.hugGap = S("Hug ring extra distance m", b.hugGap, 0f, 0.8f);
+            b.contactDistance = S("Arrival tolerance", b.contactDistance, 0.05f, 0.6f);
             b.breakDistance = S("Break distance", b.breakDistance, 0.1f, 2f);
             b.handForce = S("Hand force (+ push, - pull)", b.handForce, -0.3f, 0.3f);
             GUILayout.Label("Timing (some apply from the next contact)");
@@ -178,6 +200,13 @@ namespace EmotionalEntity
             t.release = S("Release", t.release, 0f, 1f);
             t.holdSwellRate = S("Hold swell Hz", t.holdSwellRate, 0f, 2f);
             t.holdSwellDepth = S("Hold swell depth", t.holdSwellDepth, 0f, 0.8f);
+            ctl.Haptics.SleevesEnabled = GUILayout.Toggle(ctl.Haptics.SleevesEnabled, "TactSleeves connected (all conditions)");
+            if (ctl.Haptics.SleevesEnabled)
+            {
+                t.sleeveLevel = S("Sleeve level (x vest, 0 = off)", t.sleeveLevel, 0f, 1f);
+                t.sleevesOnHug = GUILayout.Toggle(t.sleevesOnHug, "Both sleeves during a hug");
+                t.sleevesOnHandTouch = GUILayout.Toggle(t.sleevesOnHandTouch, "Sleeve when touch target is Left/Right Hand");
+            }
             GUILayout.Label("Granularity (actuator groups)");
             int g = t.granularity == Granularity.Full32 ? 0 : t.granularity == Granularity.Groups16 ? 1 : t.granularity == Granularity.Groups8 ? 2 : 3;
             g = GUILayout.Toolbar(g, new[] { "32", "16", "8", "4" });
@@ -213,10 +242,15 @@ namespace EmotionalEntity
         void MotorTab()
         {
             testLevel = S("Test level", testLevel, 0f, 1f);
-            motor = Mathf.RoundToInt(S("Motor index", motor, 0, ctl.Haptics.Layout.Count - 1));
-            if (GUILayout.Button("Pulse this motor")) ctl.Haptics.TestActuator(motor, testLevel, 400);
+            motor = Mathf.RoundToInt(S("Vest motor index", Mathf.Min(motor, ctl.Haptics.Layout.Count - 1), 0, ctl.Haptics.Layout.Count - 1));
+            if (GUILayout.Button("Pulse this vest motor")) ctl.Haptics.TestActuator(motor, testLevel, 400);
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button("Pulse LEFT sleeve")) { ctl.Haptics.TestSleeve(1, -1, testLevel, 600); message = "Left sleeve (position 1)"; }
+            if (GUILayout.Button("Pulse RIGHT sleeve")) { ctl.Haptics.TestSleeve(2, -1, testLevel, 600); message = "Right sleeve (position 2)"; }
+            GUILayout.EndHorizontal();
             if (GUILayout.Button(walking ? "Stop walk" : "Walk all motors")) { walking = !walking; walkTimer = 0f; }
-            GUILayout.Label("Use the walk to confirm left/right on the real vest, then set the mirror flags.");
+            GUILayout.Label("The walk goes through 32 vest motors, then left and right sleeve. Confirm left/right on the real vest " +
+                "and set the mirror flags. If the sleeves are swapped, right-click them in bHaptics Player and use Swap to Left/Right.");
             ActuatorLayout l = ctl.Haptics.Layout;
             l.MirrorFront = GUILayout.Toggle(l.MirrorFront, "Mirror front");
             l.MirrorBack = GUILayout.Toggle(l.MirrorBack, "Mirror back");
@@ -243,6 +277,17 @@ namespace EmotionalEntity
                 int i = side * 16 + r * ActuatorLayout.Cols + c;
                 GUI.color = ctl.Haptics.Layout.IsActive(i) ? Color.Lerp(new Color(0.2f, 0.2f, 0.25f), new Color(1f, 0.45f, 0.1f), v[i]) : Color.black;
                 GUI.DrawTexture(new Rect(x0 + side * 110 + c * cell, y0 + 22 + r * cell, cell - 2, cell - 2), Texture2D.whiteTexture);
+            }
+            if (ctl.Haptics.SleevesEnabled)
+            {
+                GUI.color = Color.white;
+                GUI.Label(new Rect(x0, y0 + 22 + 4 * cell + 4, 200, 20), "Sleeves  L          R");
+                for (int k = 0; k < 6; k++)
+                {
+                    float sv = k < 3 ? ctl.Haptics.LastSleeveLeft[k] : ctl.Haptics.LastSleeveRight[k - 3];
+                    GUI.color = Color.Lerp(new Color(0.2f, 0.2f, 0.25f), new Color(1f, 0.45f, 0.1f), sv);
+                    GUI.DrawTexture(new Rect(x0 + 60 + (k < 3 ? 0 : 70) + (k % 3) * cell, y0 + 22 + 4 * cell + 4, cell - 2, cell - 2), Texture2D.whiteTexture);
+                }
             }
             GUI.color = keep;
         }

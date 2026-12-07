@@ -45,6 +45,9 @@ namespace EmotionalEntity
         public HapticMode hapticMode = HapticMode.RealtimeMotors;
         [Tooltip("TactSuit Air has 16 motors on the first and last row of each side.")]
         public bool tactSuitAirLayout;
+        [Tooltip("TactSleeves (left and right forearm) are paired in bHaptics Player. Real-time mode then also drives them; " +
+            "each condition's Stimulus decides when (hug / touch on a hand).")]
+        public bool tactSleeves = true;
         public HapticCalibration calibration = new HapticCalibration();
 
         [Header("Control")]
@@ -121,7 +124,7 @@ namespace EmotionalEntity
 
             var body = new BodyZoneManager();
             var layout = new ActuatorLayout { OuterRowsOnly = tactSuitAirLayout };
-            var manager = new HapticManager(device, layout, body) { Calibration = calibration, Mode = hapticMode };
+            var manager = new HapticManager(device, layout, body) { Calibration = calibration, Mode = hapticMode, SleevesEnabled = tactSleeves };
             log = new CsvEventSink(participant);
 
             string displayName;
@@ -207,6 +210,9 @@ namespace EmotionalEntity
             if (OperatorKeys.TouchPressed()) controller.TriggerGesture(GestureType.Touch, panel.SelectedZone);
             if (OperatorKeys.HugPressed()) controller.TriggerGesture(GestureType.Hug, BodyZone.Chest);
             if (OperatorKeys.EndGesturePressed()) controller.EndGesture();
+            int gapKey = OperatorKeys.GapKeyPressed();
+            if (gapKey != 0) controller.AdjustContactGap(gapKey * 0.05f);
+            if (OperatorKeys.CycleZonePressed()) controller.Log.Mark(now, "touch_target", panel.CycleZone().ToString());
             if (OperatorKeys.HideEntityPressed())
             {
                 controller.EntityVisible = !controller.EntityVisible;
@@ -250,12 +256,15 @@ namespace EmotionalEntity
                 sb.Append("Hand \"").Append(rightHandNode).Append("\" ").Append(nt.Found(TrackedPoint.RightHand) ? "found" : "NOT FOUND").AppendLine();
             sb.Append(!enableSafetyArea ? "Safety area OFF" : c.UserInSafeArea ? "Inside safety area" : "NEAR WALL / OUTSIDE AREA: contacts paused").AppendLine();
             sb.Append(GestureLine(c, Time.timeAsDouble)).AppendLine();
+            sb.Append("Touch target: ").Append(panel.SelectedZone).Append("  (Z to change)").AppendLine();
+            sb.Append("Contact distance: touch ").Append(c.Condition.behavior.touchGap.ToString("0.00")).Append(" m, hug +")
+                .Append(c.Condition.behavior.hugGap.ToString("0.00")).Append(" m  (- closer, = further)").AppendLine();
             if (!string.IsNullOrEmpty(c.LastCommand)) sb.Append("Last command: ").Append(c.LastCommand).AppendLine();
-            sb.Append("Haptics ").Append(c.Haptics.Mode).Append(": ").Append(c.Haptics.Device.Status).AppendLine();
+            sb.Append("Haptics ").Append(c.Haptics.Mode).Append(c.Haptics.SleevesEnabled ? " +sleeves" : "").Append(": ").Append(c.Haptics.Device.Status).AppendLine();
             if (c.EmergencyStopped) sb.Append("EMERGENCY STOP  (C to clear)").AppendLine();
             if (!c.EntityVisible) sb.Append("Entity hidden (V)").AppendLine();
             sb.Append("Last key: ").Append(OperatorKeys.LastKey).AppendLine();
-            sb.Append("1/2/3 entity  T touch  H hug  B let go  V show  Space stop");
+            sb.Append("1/2/3 entity  Z target  -/= distance  T touch  H hug  B let go  V show  Space stop");
             return sb.ToString();
         }
 

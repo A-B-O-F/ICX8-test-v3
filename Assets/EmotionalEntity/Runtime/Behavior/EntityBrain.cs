@@ -154,7 +154,7 @@ namespace EmotionalEntity
             }
 
             bool touchShape = activeGesture != GestureType.Hug &&
-                ((State == EntityState.Approach && Dist() < 1.2f) || State == EntityState.Contact);
+                ((State == EntityState.Approach && (Position - ApproachTarget()).magnitude < 0.8f) || State == EntityState.Contact);
             TouchWeight = Mathf.MoveTowards(TouchWeight, touchShape ? 1f : 0f, dt * (touchShape ? 2.5f : 1.5f));
             Agitation = Mathf.MoveTowards(Agitation, 0f, dt * 0.5f);
         }
@@ -235,8 +235,8 @@ namespace EmotionalEntity
             Vector3 target = ApproachTarget();
             Position = MovementModel.Step(Position, target, b.approachSpeed, b.trajectory, time, dt);
 
-            float reach = activeGesture == GestureType.Hug ? 0.55f : b.contactDistance + body.ZoneRadius(TargetZone);
-            if (Dist() <= reach)
+            bool arrived = activeGesture == GestureType.Hug ? Dist() <= 0.55f + b.hugGap : (Position - target).magnitude <= b.contactDistance;
+            if (arrived)
             {
                 Emit(ContactPhase.Start, time, null);
                 contactStart = time;
@@ -265,8 +265,9 @@ namespace EmotionalEntity
                 return;
             }
 
-            Position = MovementModel.Step(Position, ApproachTarget(), Mathf.Max(b.approachSpeed, 2f), Trajectory.Direct, time, dt);
-            if (Dist() > b.breakDistance + body.ZoneRadius(TargetZone))
+            Vector3 hover = ApproachTarget();
+            Position = MovementModel.Step(Position, hover, Mathf.Max(b.approachSpeed, 2f), Trajectory.Direct, time, dt);
+            if ((Position - hover).magnitude > b.breakDistance + b.contactDistance)
             {
                 Emit(ContactPhase.Broken, time, "user_moved_away");
                 Envelope = 0f;
@@ -332,10 +333,26 @@ namespace EmotionalEntity
         Vector3 ApproachTarget()
         {
             if (activeGesture == GestureType.Hug) return body.TorsoPose.position;
-            Vector3 zone = body.ZonePosition(TargetZone);
-            Vector3 outward = Position - zone;
-            float m = outward.magnitude;
-            return m < 1e-3f ? zone : zone + outward / m * (b.contactDistance * 0.5f);
+            return HoverPoint(TargetZone);
+        }
+
+        /// <summary>Where the cloud's centre waits during a touch: straight out from the touched spot,
+        /// cloud edge touchGap away from the body (chest: centred in front of the participant).</summary>
+        public Vector3 HoverPoint(BodyZone zone)
+        {
+            return body.ZonePosition(zone) + ZoneNormal(zone) * (b.touchGap + cond.visual.radius);
+        }
+
+        /// <summary>Horizontal direction pointing out of the body at a zone.</summary>
+        Vector3 ZoneNormal(BodyZone zone)
+        {
+            Pose t = body.TorsoPose;
+            Vector3 fwd = Flat(t.rotation * Vector3.forward);
+            fwd = fwd.sqrMagnitude > 1e-6f ? fwd.normalized : Vector3.forward;
+            if (zone == BodyZone.Chest) return fwd;
+            if (zone == BodyZone.Back) return -fwd;
+            Vector3 d = Flat(body.ZonePosition(zone) - t.position);
+            return d.sqrMagnitude > 1e-4f ? d.normalized : fwd;
         }
 
         Vector3 RetreatPoint()

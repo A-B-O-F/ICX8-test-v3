@@ -14,7 +14,16 @@ namespace EmotionalEntity
         [Header("Approach")]
         [Range(0.05f, 3f)] public float approachSpeed = 0.3f;
         public Trajectory trajectory = Trajectory.Arc;
+        [Tooltip("Arrival tolerance: the touch starts when the cloud is this close to its hover point in front of the body.")]
         [Range(0.05f, 0.6f)] public float contactDistance = 0.18f;
+
+        [Header("Distance from the participant during contact")]
+        [Tooltip("Touch: air between the body surface and the edge of the cloud (visual radius), metres. " +
+            "The cloud hovers straight out from the touched spot, e.g. centred in front of the chest. 0 = cloud edge on the body. " +
+            "In the CAVE: - / = keys change it by 5 cm.")]
+        [Range(0f, 1.5f)] public float touchGap = 0.2f;
+        [Tooltip("Hug: how much wider the ring of particles is than the visual Hug Radius, metres. 0 = as designed.")]
+        [Range(0f, 0.8f)] public float hugGap = 0.1f;
         [Range(2f, 30f)] public float approachTimeout = 12f;
         [Tooltip("Entity gives up if the user is further than this from home (0 = never).")]
         [Range(0f, 20f)] public float maxChaseDistance = 0f;
